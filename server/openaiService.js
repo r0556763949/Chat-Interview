@@ -1,80 +1,64 @@
-require("dotenv").config();
-const OpenAI = require("openai");
-const fs = require("fs/promises");
-const path = require("path");
-
-const client = new OpenAI({
-  apiKey: process.env.OPENAI_API_KEY,
-});
-
-async function createChatCompletion(prompt, model = "gpt-4o-mini") {
-  const response = await client.chat.completions.create({
-    model,
-    messages: [
-      { role: "system", content: "You are an assistant." },
-      { role: "user", content: prompt },
-    ],
-  });
-  return response.choices?.[0]?.message?.content ?? "";
-}
-
-async function checkOpenAIConnection() {
-  try {
-    const response = await client.chat.completions.create({ 
-      model: "gpt-4o-mini",
-      messages: [
-        { role: "system", content: "You are a friendly assistant." },
-        { role: "user", content: "Please respond with 'pong' to confirm the connection is working." },
-      ],
-      max_tokens: 5,
-    });
-    return {
-      ok: response.choices?.[0]?.message?.content?.trim() === "pong",
-      error: null,
-    };
-  } catch (error) {
-    return {
-      ok: false,
-      error: error?.message || String(error),
-    };
-  }
-}
+require('dotenv').config();
+const axios = require('axios');
+const fs = require('fs/promises');
+const path = require('path');
 
 function resolveEnvFilePath(envKey) {
-  const rawPath = process.env[envKey];
-  if (!rawPath) {
-    throw new Error(`Missing environment variable: ${envKey}`);
+  const raw = process.env[envKey];
+  if (!raw) return null;
+  return path.isAbsolute(raw) ? raw : path.join(__dirname, raw);
+}
+
+/**
+ * פונקציה פשוטה: מקבלת שני מערכים (questions, answers), קוראת פרומפט מקובץ (PROMPT_FILE_PATH),
+ * מחברת את התוכן, שולחת למודל של Google ומחזירה את הטקסט שהמודל החזיר.
+ *
+ * @param {string[]} questions
+ * @param {string[]} answers
+ * @returns {Promise<string|object>} מחרוזת טקסט כפי שהמודל החזיר, או אובייקט תגובת ה-API אם אין טקסט
+ */
+async function sendPromptAndQaFromEnv(questions = [], answers = []) {
+  const googleKey = process.env.GOOGLE_API_KEY;
+  if (!googleKey) throw new Error('Missing GOOGLE_API_KEY in environment');
+
+  const model = process.env.GENAI_MODEL || 'gemma-3-4b-it';
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${googleKey}`;
+
+  // קריאה של קובץ הפרומפט אם הוגדר
+  let basePrompt = '';
+  const promptPath = resolveEnvFilePath('PROMPT_FILE_PATH');
+  if (promptPath) {
+    basePrompt = await fs.readFile(promptPath, 'utf8').catch(() => '');
   }
-  return path.isAbsolute(rawPath) ? rawPath : path.join(__dirname, rawPath);
-}
 
-async function readPromptFromEnv() {
-  const promptPath = resolveEnvFilePath("PROMPT_FILE_PATH");
-  return fs.readFile(promptPath, "utf8");
-}
+  // חיבור פרומפט + שאלות + תשובות
+  let fullPrompt = (basePrompt || '').trim();
+  if (questions && questions.length) {
+    fullPrompt += '\n\nQuestions:\n' + questions.map((q, i) => `${i + 1}. ${q}`).join('\n');
+  }
+  if (answers && answers.length) {
+    fullPrompt += '\n\nAnswers:\n' + answers.map((a, i) => `${i + 1}. ${a}`).join('\n');
+  }
 
-async function readQaJsonFromEnv() {
-  const qaPath = resolveEnvFilePath("QA_FILE_PATH");
-  const content = await fs.readFile(qaPath, "utf8");
-  return JSON.parse(content);
-}
+  const payload = {
+    contents: [{ parts: [{ text: fullPrompt }] }]
+  };
 
-async function sendPromptAndQaFromEnv(answers = [], questions = [], model = "gpt-4o-mini") {
-
-  // Always return a static, valid JSON string for demo/dev mode
-  return JSON.stringify({
-    technical: { location: 3, availability: 1, hasRelativeInCompany: 0 },
-    scores: { motivation: 85, verbalAbility: 65, peopleSkills: 80, salesOrientation: 30, targetOrientation: 20 },
-    experienceLevel: 2,
-    recommendedRole: 2,
-    summary: "מועמד/ת עם ניסיון רלוונטי, שירותיות גבוהה ורצון אמיתי לסייע.",
-    insights: [ "ניסיון בעבודה מול קהל", "יכולת הרגעה במצבי לחץ", "מיקוד בשביעות רצון", "סבלנות בטיפול בהתנגדויות" ],
-    recommendedQuestions: [ "איך תתמודד/י עם עבודה שדורשת עמידה ביעדים?", "תן/י דוגמה למקרה שבו נאלצת לסרב לבקשת לקוח", "מה יעזור לך לשמור על אנרגיה ביום עמוס?" ]
-  });
+  try {
+    const resp = await axios.post(url, payload, { timeout: 20000 });
+    const text = resp?.data?.candidates?.[0]?.content?.parts?.[0]?.text;
+    if (typeof text === 'string') return text;
+    return resp.data;
+  } catch (err) {
+    const msg = err?.response?.data || err?.message || String(err);
+    const e = new Error('Generative API request failed: ' + (typeof msg === 'string' ? msg : JSON.stringify(msg)));
+    e.details = msg;
+    throw e;
+  }
 }
 
 module.exports = {
-  createChatCompletion,
-  checkOpenAIConnection,
   sendPromptAndQaFromEnv,
+  sendPromptAndQa: sendPromptAndQaFromEnv,
 };
+

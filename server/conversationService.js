@@ -88,7 +88,15 @@ async function createConversationEntity(candidateId, answers, providedQuestions 
     }
   }
 
-  const aiResult = await sendPromptAndQaFromEnv(answers, questions);
+  let aiResult;
+  try {
+    // sendPromptAndQaFromEnv expects (questions, answers)
+    aiResult = await sendPromptAndQaFromEnv(questions, answers);
+  } catch (err) {
+    console.error('[createConversationEntity] AI call failed:', err?.message || err);
+    throw err;
+  }
+
   const analysis = parseJsonResponse(aiResult);
 
   // Check if location or availability is 0 - if so, finalScore is 0
@@ -106,11 +114,7 @@ async function createConversationEntity(candidateId, answers, providedQuestions 
     candidateId,
     Id: `${candidateId}-${Date.now()}`,
     timestamp: new Date().toISOString(),
-    questions,
-    answers: answers.map((answer, idx) => ({
-      question: questions[idx] || `שאלה ${idx + 1}`,
-      answer: answer
-    })),
+    answers: answers.map((answer) => answer),
     technical: analysis.technical || {},
     scores: analysis.scores || {},
     experienceLevel: Number(analysis.experienceLevel ?? 0),
